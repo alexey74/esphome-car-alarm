@@ -1,0 +1,128 @@
+packages:
+  - !include common/internal.yml
+  - !include common/wifi.yml
+  - !include common/base.yml
+  - !include common/bt.yml
+
+esphome:
+  includes: 
+    - '<sstream>'
+    - '<iomanip>'
+
+esp32:
+  framework:
+    # log_level: VERBOSE
+    advanced:
+      minimum_chip_revision: "3.0"
+      sram1_as_iram: true
+      flash_chip: generic
+
+status_led:
+  pin: 
+    number: GPIO2
+#     inverted: true
+
+# http_request:
+#   verify_ssl: false
+#   follow_redirects: true
+#   redirect_limit: 99
+#   # watchdog_timeout: 10s # Gives error task_wdt: esp_task_wdt_reconfigure(615): Invalid arguments
+#   timeout: 10s
+text_sensor:
+  - platform: template
+    id: id_toshiba_rc
+    name: Last Toshiba IR Code
+    entity_category: "diagnostic"
+    update_interval: 10s
+
+  - platform: template
+    id: id_raw_rc
+    name: Last Raw IR Code
+    entity_category: "diagnostic"
+    update_interval: 10s
+
+
+remote_receiver:
+  id: id_rcvr
+  pin:
+    number: GPIO16
+    inverted: true
+    mode:
+      input: true
+      # pullup: true
+  # dump: 
+  #   - toshiba_ac
+  # tolerance: 55%
+  on_toshiba_ac: 
+    lambda: |-
+      char buf[25];
+      sprintf(buf, "%llx %llx", x.rc_code_1, x.rc_code_2);
+      ESP_LOGD("irrcv",  "Got Toshiba code %s", buf);
+
+      id(id_toshiba_rc).publish_state(buf);
+  on_raw:
+    lambda: |-
+        std::vector<long int> vec = x;
+        std::ostringstream oss;
+        ESP_LOGD("irrcv",  "Got raw code len=%u", vec.size());
+          if (!vec.empty())
+          {
+            for (auto elem : vec) {
+              oss << std::hex << std::setw(4) << std::setfill('0') << (unsigned long)elem;
+            }
+          }
+        ESP_LOGD("irrcv",  "hexdump: %s", oss.str().c_str());
+        id(id_raw_rc).publish_state(oss.str());
+
+
+remote_transmitter:
+  pin: GPIO13
+  carrier_duty_percent: 50%
+  # non_blocking: true
+
+climate:
+  - platform: toshiba
+    name: "Living Room AC"
+    sensor: room_temperature
+    humidity_sensor: room_humidity
+    model: RAC-PT1411HWRU-C
+    receiver_id: id_rcvr
+
+  - platform: thermostat
+    name: "Central Heating Control"
+    sensor: room_temperature
+    min_heating_off_time: 300s
+    min_heating_run_time: 300s
+    min_idle_time: 30s
+    heat_action:
+      - switch.turn_on: id_central_heating
+    idle_action:
+      - switch.turn_off: id_central_heating
+    id: id_central_heating_control
+    heat_overrun: 1
+
+sensor:
+  - platform: dht
+    pin: GPIO14
+    temperature:
+      id: room_temperature
+      name: "Living Room Temperature"
+      accuracy_decimals: 1
+
+    humidity:
+      name: "Living Room Humidity"
+      id: room_humidity
+      accuracy_decimals: 1
+
+    update_interval: 30s
+    # model: DHT22
+
+switch:
+  - platform: gpio
+    icon: mdi:heating-coil
+    # entity_category: diagnostic
+    pin: 
+      number: GPIO15
+      inverted: true
+    id: id_central_heating
+    name: Central Heating

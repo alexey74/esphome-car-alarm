@@ -1,0 +1,17 @@
+services:
+  esphome:
+    image: ghcr.io/esphome/esphome:${TAG:-stable}
+    devices:
+      - "/dev/bus/usb:/dev/bus/usb"
+    privileged: true
+    container_name: ${PRJ}
+    volumes:
+      - ./:/config:rw
+      - ~/.esphome/idf/:/config/.esphome/idf/:rw
+    ports:
+      - 6152:6052
+      - 6123:6123
+    restart: no
+    working_dir: /config
+    command: run ${PRJ}.yml --device ${DEV}
+
