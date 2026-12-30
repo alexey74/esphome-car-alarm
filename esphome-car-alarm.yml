@@ -2,12 +2,7 @@ packages:
   - !include common/internal.yml
   - !include common/wifi.yml
   - !include common/base.yml
-  - !include common/bt.yml
-
-esphome:
-  includes: 
-    - '<sstream>'
-    - '<iomanip>'
+  # - !include common/bt.yml
 
 esp32:
   framework:
@@ -17,112 +12,312 @@ esp32:
       sram1_as_iram: true
       flash_chip: generic
 
-status_led:
-  pin: 
-    number: GPIO2
-#     inverted: true
+light:
+  - platform: status_led
+    name: "Status LED"
+    id: id_status_led
+    pin: GPIO2
 
-# http_request:
-#   verify_ssl: false
-#   follow_redirects: true
-#   redirect_limit: 99
-#   # watchdog_timeout: 10s # Gives error task_wdt: esp_task_wdt_reconfigure(615): Invalid arguments
-#   timeout: 10s
-text_sensor:
-  - platform: template
-    id: id_toshiba_rc
-    name: Last Toshiba IR Code
-    entity_category: "diagnostic"
-    update_interval: 10s
+wifi:
+  reboot_timeout: 0s
 
-  - platform: template
-    id: id_raw_rc
-    name: Last Raw IR Code
-    entity_category: "diagnostic"
-    update_interval: 10s
+api:
+  reboot_timeout: 0s
 
+logger:
+  level: VERY_VERBOSE
+  initial_level: VERBOSE
 
-remote_receiver:
-  id: id_rcvr
-  pin:
-    number: GPIO16
-    inverted: true
-    mode:
-      input: true
-      # pullup: true
-  # dump: 
-  #   - toshiba_ac
-  # tolerance: 55%
-  on_toshiba_ac: 
-    lambda: |-
-      char buf[25];
-      sprintf(buf, "%llx %llx", x.rc_code_1, x.rc_code_2);
-      ESP_LOGD("irrcv",  "Got Toshiba code %s", buf);
+# 1. Store the pulse count
+globals:
+  - id: pulse_counter
+    type: int
+    restore_value: no
+    initial_value: '0'
 
-      id(id_toshiba_rc).publish_state(buf);
-  on_raw:
-    lambda: |-
-        std::vector<long int> vec = x;
-        std::ostringstream oss;
-        ESP_LOGD("irrcv",  "Got raw code len=%u", vec.size());
-          if (!vec.empty())
-          {
-            for (auto elem : vec) {
-              oss << std::hex << std::setw(4) << std::setfill('0') << (unsigned long)elem;
-            }
-          }
-        ESP_LOGD("irrcv",  "hexdump: %s", oss.str().c_str());
-        id(id_raw_rc).publish_state(oss.str());
+# 2. Timeout script to reset the counter after 10 seconds of inactivity
+script:
+  - id: reset_counter_timer
+    mode: restart  # Restarts the 10s timer every time a new signal comes in
+    then:
+      - delay: 10s
+      - globals.set:
+          id: pulse_counter
+          value: '0'
 
-
-remote_transmitter:
-  pin: GPIO13
-  carrier_duty_percent: 50%
-  # non_blocking: true
-
-climate:
-  - platform: toshiba
-    name: "Living Room AC"
-    sensor: room_temperature
-    humidity_sensor: room_humidity
-    model: RAC-PT1411HWRU-C
-    receiver_id: id_rcvr
-
-  - platform: thermostat
-    name: "Central Heating Control"
-    sensor: room_temperature
-    min_heating_off_time: 300s
-    min_heating_run_time: 300s
-    min_idle_time: 30s
-    heat_action:
-      - switch.turn_on: id_central_heating
-    idle_action:
-      - switch.turn_off: id_central_heating
-    id: id_central_heating_control
-    heat_overrun: 1
-
-sensor:
-  - platform: dht
-    pin: GPIO14
-    temperature:
-      id: room_temperature
-      name: "Living Room Temperature"
-      accuracy_decimals: 1
-
-    humidity:
-      name: "Living Room Humidity"
-      id: room_humidity
-      accuracy_decimals: 1
-
-    update_interval: 30s
-    # model: DHT22
+esp32_ble:
+  io_capability: keyboard_display
+  disable_bt_logs: true  # Default, saves flash
+  connection_timeout: 20s  # Default, matches client timeout
+  max_connections: 5  # Default, total BLE connections
+  # advertising: true  # Only needed for advanced use cases
+  max_notifications: 12  # Default, increase if needed
+  auth_req_mode: sc_mitm_bond  # Optional, for advanced security
+  # max_key_size: 16  # Optional, encryption key size (7-16)
+  # min_key_size: 7   # Optional, encryption key size (7-16)
 
 switch:
   - platform: gpio
-    icon: mdi:heating-coil
-    # entity_category: diagnostic
-    pin: 
-      number: GPIO15
+    icon: mdi:lock
+    pin:
+      number: GPIO18
       inverted: true
-    id: id_central_heating
-    name: Central Heating
+    id: id_central_lock
+    name: Central Lock
+
+  - platform: gpio
+    icon: mdi:light
+    pin:
+      number: GPIO16
+      inverted: true
+    id: id_hazard_lights
+    name: Hazard Lights
+
+  - platform: gpio
+    icon: mdi:sound
+    pin:
+      number: GPIO17
+      inverted: true
+    id: id_siren
+    name: Siren
+
+  - platform: template
+    id: id_armed
+    name: Armed
+    icon: mdi:alarm
+    optimistic: True
+    initial_state: OFF
+    restore_state:
+      storage: rtc
+    on_turn_on:
+      then:
+        - switch.turn_on: id_central_lock
+        - light.turn_on: id_status_led
+        - repeat:
+            count: 1
+            then:
+              - switch.turn_on: id_hazard_lights
+              - switch.turn_on: id_siren
+              - delay: 0.3s
+              - switch.turn_off: id_hazard_lights
+              - switch.turn_off: id_siren
+
+    on_turn_off:
+      then:
+        - switch.turn_off: id_central_lock
+        - light.turn_off: id_status_led
+        - repeat:
+            count: 2
+            then:
+              - switch.turn_on: id_hazard_lights
+              - switch.turn_on: id_siren
+              - delay: 0.3s
+              - switch.turn_off: id_hazard_lights
+              - switch.turn_off: id_siren
+              - delay: 0.7s
+
+  - platform: template
+    id: id_auto_arm
+    name: Auto-(dis)arm on BLE key
+    optimistic: True
+    initial_state: ON
+    restore_state:
+      storage: rtc
+
+  # - platform: ble
+  #   type: enabled
+  #   name: "BLE Enabled"
+
+esp32_ble_tracker:
+
+# 1. Enable BLE and configure the GATT Server
+esp32_ble:
+  io_capability: display_only
+
+esp32_ble_server:
+  passkey: !secret ble_passkey
+  pairing_enabled: true
+  services:
+    # Generate your own random UUIDs
+    - uuid: "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
+      characteristics:
+        - uuid: "beb5483e-36e1-4688-b7f5-ea07361b26a8"
+          write: true
+          write_encrypt: true # Forces encrypted connection before writing
+          on_write:
+            then:
+              - lambda: |-
+                  // Convert incoming BLE bytes to a string
+                  std::string cmd(x.begin(), x.end());
+                  
+                  if (cmd == "ARM_AWAY") {
+                    id(acp1).arm_away();
+                  } else if (cmd == "ARM_HOME") {
+                    id(acp1).arm_home();
+                  } else if (cmd == "DISARM") {
+                    id(acp1).disarm();
+                  }
+        # 2. State Characteristic (Read/Notify to Tasker)
+        - uuid: "c9761432-2093-4e85-816e-72a90b842101"
+          id: alarm_state_char
+          read: true
+          read_encrypt: true
+          notify: true
+
+    
+binary_sensor:
+  - platform: gpio
+    id: id_ignition
+    name: Ignition Sense
+    pin:
+      number: GPIO22
+      mode:
+        input: true
+        pulldown: true
+    filters:
+      - delayed_on_off:
+          seconds: 1
+
+  - platform: gpio
+    id: id_shock
+    name: Shock Sensor
+    device_class: tamper
+    pin:
+      number: GPIO21
+      mode:
+        input: true
+        pulldown: true
+      inverted: True
+    filters:
+      # - delayed_on:
+      #     milliseconds: 10
+      - delayed_off:
+          milliseconds: 1000
+    on_press:
+      - if:
+          all:
+            - binary_sensor.is_off: id_ignition
+            - switch.is_on: id_armed
+          then:
+            - repeat:
+                count: 3
+                then:
+                  - switch.turn_on: id_hazard_lights
+                  - switch.turn_on: id_siren
+                  - delay: 0.3s
+                  - switch.turn_off: id_hazard_lights
+                  - switch.turn_off: id_siren
+                  - delay: 0.7s
+          # Increment the counter
+          - globals.set:
+              id: pulse_counter
+              value: !lambda 'return id(pulse_counter) + 1;'
+          
+          # Start (or restart) the 10-second timeout timer
+          - script.execute: reset_counter_timer
+          
+          # Check if we reached N signals (e.g., 3)
+          - if:
+              condition:
+                lambda: 'return id(pulse_counter) >= 3;'
+              then:
+                # Stop the timeout timer and reset the counter immediately
+                - script.stop: reset_counter_timer
+                - globals.set:
+                    id: pulse_counter
+                    value: '0'
+                # Trigger the target binary sensor
+                - binary_sensor.template.publish:
+                    id: id_persistent_shock_sensor
+                    state: ON
+                - delay: 1s
+                - binary_sensor.template.publish:
+                    id: id_persistent_shock_sensor
+                    state: OFF
+
+  - platform: template
+    id: id_persistent_shock_sensor
+    name: "Shock Sensor (Triggered After 3 Signals)"
+
+  - platform: ble_presence
+    irk: !secret irk1
+    id: id_key1_nearby
+    name: "KEY1 Nearby"
+    timeout: 10s
+    # min_rssi: -90db
+    filters:
+      - delayed_on_off:
+          seconds: 2
+      - settle:
+          seconds: 1
+    on_press:
+      if:
+        all:
+          - switch.is_on: id_auto_arm
+        then:
+          # - switch.turn_off: id_armed
+          - alarm_control_panel.disarm: acp1
+    on_release:
+      if:
+        all:
+          - binary_sensor.is_off: id_ignition
+          - switch.is_on: id_auto_arm
+        then:
+          # - switch.turn_on: id_armed
+          - alarm_control_panel.arm_away: acp1
+
+sensor:
+  - platform: ble_rssi
+    irk: !secret irk1
+    name: "BLE RSS1 KEY1"
+
+alarm_control_panel:
+  - platform: template
+    binary_sensors:
+      - input: id_persistent_shock_sensor
+      - input: id_ignition
+        bypass_auto: True
+    name: Car Alarm Panel
+    id: acp1
+    web_server: 
+      sorting_weight: -1
+    arming_away_time: 3s
+    # arming_home_time: 5s
+    pending_time: 3s
+    trigger_time: 1min
+
+    on_state:
+      then:
+        - lambda: !lambda |-
+            ESP_LOGD("TEST", "State change %s", (char *)alarm_control_panel_state_to_string(id(acp1)->get_state()));
+        - ble_server.characteristic.set_value:
+            id: alarm_state_char
+            value: !lambda |-
+              const char* state_str = LOG_STR_ARG(alarm_control_panel_state_to_string(id(acp1).get_state()));
+              return std::vector<uint8_t>(state_str, state_str + strlen(state_str));
+        - ble_server.characteristic.notify:
+            id: alarm_state_char
+    on_triggered:
+      then:
+        - switch.turn_on: id_siren
+    on_cleared:
+      then:
+        - switch.turn_off: id_siren
+    on_ready:
+      then:
+        - lambda: !lambda |-
+            bool all_sensors_ready = id(acp1).get_all_sensors_ready();
+            ESP_LOGD("TEST", "Sensor ready change to: %s", 
+              all_sensors_ready ? "True" : "False");
+    on_chime:
+      then:
+        - lambda: !lambda |-
+            ESP_LOGD("TEST", "Zone with chime mode set opened");
+    on_disarmed:
+      then:
+        - logger.log: "Alarm Disarmed!"
+        - switch.turn_off: id_armed
+    on_armed_away:
+      then:
+        - logger.log: "Alarm armed_away!"
+        - switch.turn_on: id_armed

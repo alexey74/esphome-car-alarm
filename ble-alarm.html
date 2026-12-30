@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BLE Alarm Panel</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --disarmed: #22c55e;
+      --armed: #f59e0b;
+      --triggered: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg);
+      color: var(--text);
+      padding: 1rem;
+    }
+    .panel {
+      width: 100%;
+      max-width: 380px;
+      background: var(--card);
+      border-radius: 20px;
+      padding: 2rem 1.5rem;
+      text-align: center;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.4);
+      transition: background 0.3s;
+    }
+    .panel.triggered {
+      animation: flashRed 0.8s infinite alternate;
+    }
+    @keyframes flashRed {
+      from { background: var(--card); }
+      to { background: #7f1d1d; }
+    }
+    .badge {
+      display: inline-block;
+      padding: 0.4rem 1rem;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      background: #334155;
+      margin-bottom: 1rem;
+    }
+    h1 { margin: 0.25rem 0 0.5rem; font-size: 1.75rem; }
+    p.sub { margin: 0 0 2rem; color: var(--muted); font-size: 0.9rem; }
+    button {
+      width: 100%;
+      padding: 1.1rem;
+      border: none;
+      border-radius: 14px;
+      font-size: 1.1rem;
+      font-weight: 700;
+      cursor: pointer;
+      color: #fff;
+      background: #3b82f6;
+      transition: transform 0.1s, opacity 0.2s;
+      margin-bottom: 0.75rem;
+    }
+    button:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    #toggleBtn.disarmed { background: var(--disarmed); color: #052e16; }
+    #toggleBtn.armed { background: var(--armed); color: #451a03; }
+    #toggleBtn.triggered { background: var(--triggered); color: #fff; }
+    #silenceBtn { background: #475569; display: none; }
+  </style>
+</head>
+<body>
+  <div class="panel" id="panel">
+    <div class="badge" id="connBadge">DISCONNECTED</div>
+    <h1 id="stateText">OFFLINE</h1>
+    <p class="sub" id="subText">Tap Connect to pair with your ESP32 alarm</p>
+
+    <button id="connectBtn">Connect Alarm</button>
+    <button id="toggleBtn" disabled>Arm / Disarm</button>
+    <button id="silenceBtn">Silence Phone Siren</button>
+  </div>
+
+  <script>
+    const SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
+    const CMD_CHAR_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+    const STATE_CHAR_UUID = "c9761432-2093-4e85-816e-72a90b842101";
+
+    let bleDevice = null;
+    let cmdChar = null;
+    let stateChar = null;
+    let currentState = "UNKNOWN";
+
+    // Web Audio Siren Generator (No external MP3 required)
+    let audioCtx = null;
+    let sirenInterval = null;
+
+    function startSiren() {
+      if (sirenInterval) return;
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+
+      document.getElementById("silenceBtn").style.display = "block";
+      let high = false;
+
+      sirenInterval = setInterval(() => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "sawtooth";
+        osc.frequency.value = high ? 960 : 720;
+        gain.gain.setValueAtTime(0.35, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.35);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.35);
+        high = !high;
+      }, 400);
+    }
+
+    function stopSiren() {
+      if (sirenInterval) {
+        clearInterval(sirenInterval);
+        sirenInterval = null;
+      }
+      document.getElementById("silenceBtn").style.display = "none";
+    }
+
+    function updateUI(state) {
+      currentState = state.trim();
+      const panel = document.getElementById("panel");
+      const stateText = document.getElementById("stateText");
+      const toggleBtn = document.getElementById("toggleBtn");
+
+      stateText.textContent = currentState;
+      panel.classList.remove("triggered");
+      toggleBtn.className = "";
+
+      if (currentState === "DISARMED") {
+        stopSiren();
+        toggleBtn.textContent = "Arm Away";
+        toggleBtn.classList.add("disarmed");
+      } else if (currentState === "TRIGGERED") {
+        panel.classList.add("triggered");
+        toggleBtn.textContent = "DISARM ALARM";
+        toggleBtn.classList.add("triggered");
+        startSiren();
+      } else {
+        stopSiren();
+        toggleBtn.textContent = "Disarm";
+        toggleBtn.classList.add("armed");
+      }
+    }
+
+    async function connectBLE() {
+      try {
+        // Unlock AudioContext on user tap so siren can play automatically later
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === "suspended") await audioCtx.resume();
+
+        bleDevice = await navigator.bluetooth.requestDevice({
+          filters: [{ services: [SERVICE_UUID] }]
+        });
+
+        bleDevice.addEventListener("gattserverdisconnected", onDisconnected);
+        const server = await bleDevice.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+
+        cmdChar = await service.getCharacteristic(CMD_CHAR_UUID);
+        stateChar = await service.getCharacteristic(STATE_CHAR_UUID);
+
+        // Read initial state & subscribe to live notifications
+        const initialVal = await stateChar.readValue();
+        updateUI(new TextDecoder().decode(initialVal));
+
+        await stateChar.startNotifications();
+        stateChar.addEventListener("characteristicvaluechanged", (e) => {
+          updateUI(new TextDecoder().decode(e.target.value));
+        });
+
+        document.getElementById("connBadge").textContent = "CONNECTED";
+        document.getElementById("subText").textContent = bleDevice.name || "ESP32 Alarm Panel";
+        document.getElementById("connectBtn").style.display = "none";
+        document.getElementById("toggleBtn").disabled = false;
+      } catch (err) {
+        document.getElementById("subText").textContent = "Error: " + err.message;
+      }
+    }
+
+    function onDisconnected() {
+      stopSiren();
+      document.getElementById("connBadge").textContent = "DISCONNECTED";
+      document.getElementById("stateText").textContent = "OFFLINE";
+      document.getElementById("subText").textContent = "Connection lost. Tap Connect to reconnect.";
+      document.getElementById("connectBtn").style.display = "block";
+      document.getElementById("toggleBtn").disabled = true;
+    }
+
+    async function toggleAlarm() {
+      if (!cmdChar) return;
+      const nextCmd = currentState === "DISARMED" ? "ARM_AWAY" : "DISARM";
+      const encoder = new TextEncoder();
+      await cmdChar.writeValue(encoder.encode(nextCmd));
+    }
+
+    document.getElementById("connectBtn").addEventListener("click", connectBLE);
+    document.getElementById("toggleBtn").addEventListener("click", toggleAlarm);
+    document.getElementById("silenceBtn").addEventListener("click", stopSiren);
+  </script>
+</body>
+</html>

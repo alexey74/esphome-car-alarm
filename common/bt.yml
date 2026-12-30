@@ -1,0 +1,16 @@
+bluetooth_proxy:
+  # Active connections are now enabled by default
+  # To disable active connections (previous default behavior), use:
+  # active: false
+  # connection_slots: 5
+
+esp32_ble_tracker:
+  id: ble_tracker_id
+  # scan_parameters:
+  #   active: false
+
+# esp32_ble_server:
+
+esp32_ble_beacon:
+  type: iBeacon
+  uuid: !secret ibeacon_uuid

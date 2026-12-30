@@ -1,0 +1,20 @@
+wifi:
+  # ssid: !secret my_wlan_ssid
+  # password: !secret my_wlan_pwd
+  power_save_mode: NONE
+  # reboot_timeout: 0
+  # fast_connect: true
+  # post_connect_roaming: False
+  # passive_scan: True
+  #enable_btm: true  # 802.11v BSS Transition Management
+  #enable_rrm: true  # 802.11k Radio Resource Management
+  #output_power: 15dB
+  networks:
+    - ssid: !secret my_wlan_ssid
+      password: !secret my_wlan_pwd
+
+    - ssid: !secret my_wlan_ssid1
+      password: !secret my_wlan_pwd1
+
+  ap:
+    password: !secret my_wlan_pwd

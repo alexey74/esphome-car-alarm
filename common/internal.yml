@@ -1,0 +1,90 @@
+sensor:
+  - platform: internal_temperature
+    name: "Internal Temperature"
+    update_interval: 60s
+    id: id_int_temp
+
+  - platform: uptime
+    type: seconds
+    name: Uptime Sensor
+    update_interval: 30s
+
+  - platform: wifi_signal # Reports the WiFi signal strength/RSSI in dB
+    name: "WiFi Signal dB"
+    id: wifi_signal_db
+    update_interval: 60s
+    entity_category: "diagnostic"
+
+  - platform: copy # Reports the WiFi signal strength in %
+    source_id: wifi_signal_db
+    name: "WiFi Signal Percent"
+    filters:
+      - lambda: return min(max(2 * (x + 100.0), 0.0), 100.0);
+    unit_of_measurement: "%"
+    entity_category: "diagnostic"
+    device_class: ""
+
+  - platform: debug
+    free:
+      name: "Heap Free"
+    block:
+      name: "Heap Max Block"
+    min_free:
+      name: "Heap Min Free"
+    fragmentation:
+      name: "Heap Fragmentation"
+      on_value_range:
+        above: 50
+        then:
+          - logger.log:
+              level: ERROR
+              format: "!!! Rebooting in 1 min due to high Heap Fragmentation: %f"
+              args:
+                - 'x'
+          - delay: 1min
+          - button.press: button_restart
+
+    loop_time:
+      name: "Loop Time"
+    # psram:
+    #   name: "Free PSRAM"
+    cpu_frequency:
+      name: "CPU Frequency"
+
+select:
+  - platform: logger
+    name: "Log Level"
+
+switch:
+  - platform: safe_mode
+    name: "Restart (Safe Mode)"
+
+text_sensor:
+  - platform: debug
+    device:
+      name: "Device Info"
+    reset_reason:
+      name: "Reset Reason"
+  - platform: wifi_info
+    ip_address:
+      name: Device IP Address
+    ssid:
+      name: Device Connected SSID
+    mac_address:
+      name: Device Mac Wifi Address
+
+debug:
+  update_interval: 15s
+
+button:
+  - platform: restart
+    id: button_restart
+    name: Restart
+
+  - platform: safe_mode
+    id: button_safe_mode
+    name: Safe Mode Boot
+
+  - platform: factory_reset
+    id: factory_reset_btn
+    name: Factory reset

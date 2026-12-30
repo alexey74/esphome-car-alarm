@@ -1,0 +1,57 @@
+esphome:
+  name: ${name}
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+# psram:
+
+safe_mode:
+
+# captive_portal:
+
+logger:
+  level: DEBUG
+  # baud_rate: 0
+  # initial_level: INFO
+
+api:
+  reboot_timeout: 300s
+  # batch_delay: 100ms
+  # max_connections: 10
+  # listen_backlog: 8
+  # max_send_queue: 24
+
+ota:
+  - platform: esphome
+    password: !secret my_esp_ota_pwd
+  # - platform: web_server
+
+# mqtt:
+#   broker: !secret my_mqtt_addr
+#   keepalive:
+#     seconds: 5
+#   discovery: false
+#   idf_send_async: true
+#   discover_ip: False
+#   clean_session: True
+
+web_server:
+  version: 3
+  local: True
+  include_internal: True
+
+# prometheus:
+#   include_internal: True
+
+udp:
+  addresses:
+    - !secret my_syslog_addr
+syslog:
+
+time:
+  platform: homeassistant
+
+# debug:
+#   update_interval: 15s
